@@ -1,0 +1,11 @@
+[mysqld]
+server-id=1
+log-bin=mysql-bin
+binlog_format=ROW
+gtid_mode=ON
+enforce_gtid_consistency=ON
+
+# Small-box tuning
+innodb_buffer_pool_size=128M
+performance_schema=OFF
+max_connections=100

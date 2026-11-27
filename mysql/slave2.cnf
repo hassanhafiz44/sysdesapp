@@ -1,0 +1,18 @@
+[mysqld]
+server-id=3
+relay-log=relay-bin
+# Binlog + log_replica_updates (default ON) so a slave can be promoted to master.
+log-bin=mysql-bin
+binlog_format=ROW
+gtid_mode=ON
+enforce_gtid_consistency=ON
+
+# Slaves are read-only. super_read_only is NOT set here: it would block the
+# image's first-boot init (root password/user setup). init-slave.sh enables it
+# with SET PERSIST once setup is done, so it is ON for every later start.
+read_only=ON
+
+# Small-box tuning
+innodb_buffer_pool_size=128M
+performance_schema=OFF
+max_connections=100

@@ -1,0 +1,137 @@
+name: sysdes
+
+x-web: &web
+  build: ./web
+  image: sysdes-web:latest
+  restart: unless-stopped
+  networks: [private]
+  environment:
+    PORT: "3000"
+    HOSTNAME: "0.0.0.0"
+    DB_HOST_MASTER: mysql-master
+    DB_HOSTS_SLAVES: mysql-slave1,mysql-slave2
+    DB_PORT: "3306"
+    DB_USER: app
+    DB_PASSWORD: ${DB_PASSWORD}
+    DB_NAME: appdb
+    REDIS_URL: redis://redis:6379
+    CACHE_TTL_SECONDS: "60"
+  depends_on:
+    redis:        { condition: service_healthy }
+    mysql-master: { condition: service_healthy }
+    mysql-slave1: { condition: service_healthy }
+    mysql-slave2: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null"]
+    interval: 5s
+    timeout: 3s
+    retries: 5
+    start_period: 20s
+
+x-mysql-slave: &mysql-slave
+  image: mysql:8.4
+  restart: unless-stopped
+  networks: [private]
+  depends_on:
+    mysql-master: { condition: service_healthy }
+  environment:
+    MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+    REPL_PASSWORD: ${REPL_PASSWORD}
+    SOURCE_HOST: mysql-master
+  healthcheck:
+    test: ["CMD", "/healthcheck-slave.sh"]
+    interval: 5s
+    timeout: 5s
+    retries: 10
+    start_period: 30s
+
+services:
+  nginx:
+    image: nginx:1.28-alpine
+    container_name: nginx
+    restart: unless-stopped
+    ports: ["0.0.0.0:8080:80"]
+    networks: [public, private]
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      web1: { condition: service_healthy }
+      web2: { condition: service_healthy }
+      web3: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/nginx-health >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  web1:
+    <<: *web
+    container_name: web1
+  web2:
+    <<: *web
+    container_name: web2
+  web3:
+    <<: *web
+    container_name: web3
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  mysql-master:
+    image: mysql:8.4
+    container_name: mysql-master
+    restart: unless-stopped
+    networks: [private]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      DB_PASSWORD: ${DB_PASSWORD}
+      REPL_PASSWORD: ${REPL_PASSWORD}
+    volumes:
+      - master-data:/var/lib/mysql
+      - ./mysql/master.cnf:/etc/mysql/conf.d/master.cnf:ro
+      - ./mysql/init-master.sql:/sql/init-master.sql:ro
+      - ./mysql/init-master.sh:/docker-entrypoint-initdb.d/init-master.sh:ro
+    healthcheck:
+      # -h 127.0.0.1 (TCP) so the init-time temp server (socket only) doesn't count as healthy
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysqladmin ping -h127.0.0.1 -uroot --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  mysql-slave1:
+    <<: *mysql-slave
+    container_name: mysql-slave1
+    volumes:
+      - slave1-data:/var/lib/mysql
+      - ./mysql/slave1.cnf:/etc/mysql/conf.d/slave.cnf:ro
+      - ./mysql/init-slave.sh:/docker-entrypoint-initdb.d/init-slave.sh:ro
+      - ./mysql/healthcheck-slave.sh:/healthcheck-slave.sh:ro
+
+  mysql-slave2:
+    <<: *mysql-slave
+    container_name: mysql-slave2
+    volumes:
+      - slave2-data:/var/lib/mysql
+      - ./mysql/slave2.cnf:/etc/mysql/conf.d/slave.cnf:ro
+      - ./mysql/init-slave.sh:/docker-entrypoint-initdb.d/init-slave.sh:ro
+      - ./mysql/healthcheck-slave.sh:/healthcheck-slave.sh:ro
+
+networks:
+  public: {}                 # nginx only; the only network with a host port
+  private:
+    internal: true           # no route to the outside world; web/db/redis live here
+
+volumes:
+  master-data:
+  slave1-data:
+  slave2-data:
